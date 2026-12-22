@@ -1,0 +1,889 @@
+import os
+import re
+
+import pandas as pd
+import plotly.express as px
+import streamlit as st
+
+from src.db import history, persistence_enabled, save_run, update_run
+from src.extract import ResumeExtractionError, process_uploads, read_resume
+from src.screening import (
+    DEFAULT_WEIGHTS,
+    export_results,
+    score_all,
+    weighted,
+)
+
+
+PAGES = (
+    "Dashboard",
+    "Job Description",
+    "Upload Resumes",
+    "Ranked Candidates",
+    "Analytics",
+)
+REVIEW_STATUSES = ("Needs review", "Reviewed", "Follow-up")
+WEIGHT_KEYS = {
+    "Required-skill coverage": "w_sk",
+    "Preferred-skill coverage": "w_pr",
+    "TF-IDF similarity": "w_se",
+    "Experience match": "w_ex",
+    "Education match": "w_ed",
+}
+
+st.set_page_config(
+    page_title="Hiring AI | Candidate Screening",
+    page_icon="🧭",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+try:
+    secret_value = st.secrets.get("HIRING_AI_DISABLE_PERSISTENCE", "")
+except Exception:
+    secret_value = ""
+if str(secret_value).strip().casefold() in {"1", "true", "yes", "on"}:
+    os.environ["HIRING_AI_DISABLE_PERSISTENCE"] = "true"
+
+S = st.session_state
+S.setdefault("nav", "Dashboard")
+S.setdefault("jd", "")
+S.setdefault("job_title", "Untitled role")
+S.setdefault("jdfile", "")
+S.setdefault("resumes", [])
+S.setdefault("open", None)
+S.setdefault("blindres", None)
+S.setdefault("blind", False)
+S.setdefault("saved_job_id", None)
+S.setdefault("upload_reports", [])
+S.setdefault("review_statuses", {})
+S.setdefault("run_version", 0)
+S.setdefault("msg", "")
+S.setdefault("persistence_error", "")
+S.setdefault("filter_score", (0, 100))
+S.setdefault("filter_skills", [])
+S.setdefault("filter_min_exp", 0)
+S.setdefault("filter_unknown_exp", True)
+S.setdefault("filter_review_status", list(REVIEW_STATUSES))
+for key, value in DEFAULT_WEIGHTS.items():
+    S.setdefault(WEIGHT_KEYS.get(key, f"w_{key}"), value)
+
+
+# Static styles only. All user-provided content is rendered by native Streamlit
+# widgets, never interpolated into this HTML.
+st.markdown(
+    """
+    <style>
+    :root {
+        --ink: #172b4d;
+        --muted: #52647a;
+        --surface: #ffffff;
+        --canvas: #f4f7fb;
+        --accent: #1769aa;
+        --border: #dce5ef;
+    }
+    html, body, [class*="css"] {
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+            "Segoe UI", sans-serif;
+        color: var(--ink);
+    }
+    .stApp { background: var(--canvas); }
+    [data-testid="stAppViewContainer"] .main .block-container {
+        max-width: 1440px;
+        padding-top: 2rem;
+        padding-bottom: 3rem;
+    }
+    [data-testid="stSidebar"] {
+        background: #edf3fa;
+        border-right: 1px solid var(--border);
+    }
+    [data-testid="stMetric"] {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 1rem 1.1rem;
+        box-shadow: 0 2px 8px rgba(23, 43, 77, 0.04);
+    }
+    [data-testid="stMetricLabel"] { color: var(--muted); }
+    div.stButton > button, div.stDownloadButton > button {
+        border-radius: 8px;
+        font-weight: 600;
+        min-height: 2.6rem;
+    }
+    :focus-visible {
+        outline: 3px solid #ffbf47 !important;
+        outline-offset: 2px !important;
+    }
+    [data-testid="stDataFrame"] { border: 1px solid var(--border); border-radius: 8px; }
+    @media (max-width: 700px) {
+        [data-testid="stAppViewContainer"] .main .block-container {
+            padding: 1rem 0.8rem 2rem;
+        }
+        [data-testid="stMetric"] { padding: 0.75rem; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; }
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+
+def current_weights():
+    return {
+        "sk": float(S.w_sk),
+        "pr": float(S.w_pr),
+        "se": float(S.w_se),
+        "ex": float(S.w_ex),
+        "ed": float(S.w_ed),
+    }
+
+
+def rank_results(frame, weights):
+    scored = weighted(frame, weights)
+    ranked = scored.sort_values(
+        ["Score", "id"], ascending=[False, True], kind="stable"
+    ).reset_index(drop=True)
+    ranked["Rank"] = range(1, len(ranked) + 1)
+    ranked["Label"] = ranked["Name"]
+    ranked["matched_required"] = ranked["matched_skills"]
+    ranked["missing_required"] = ranked["missing_skills"]
+    ranked["matched_preferred"] = ranked["matched_preferred_skills"]
+    ranked["missing_preferred"] = ranked["missing_preferred_skills"]
+    ranked["tfidf_contribution"] = ranked["Semantic contribution"]
+    ranked["required_contribution"] = ranked["Skills contribution"]
+    ranked["preferred_contribution"] = ranked["Preferred skills contribution"]
+    ranked["experience_contribution"] = ranked["Experience contribution"]
+    ranked["education_contribution"] = ranked["Education contribution"]
+    ranked["experience_stated"] = ranked["Resume"].str.contains(
+        r"\b\d{1,2}\+?\s*(?:years?|yrs?)\b",
+        case=False,
+        regex=True,
+        na=False,
+    )
+    return scored, ranked
+
+
+def persist_current_run():
+    if S.open is None or S.saved_job_id is None:
+        return
+    if not persistence_enabled():
+        return
+    source = S.blindres if S.blind and S.blindres is not None else S.open
+    scored, _ = rank_results(source, current_weights())
+    update_run(S.saved_job_id, scored)
+    S.persistence_error = ""
+
+
+def sync():
+    if S.open is None:
+        return
+    try:
+        persist_current_run()
+    except Exception as exc:
+        S.persistence_error = str(exc)
+
+
+def _update_review_status(candidate_id, widget_key):
+    S.review_statuses[str(candidate_id)] = S[widget_key]
+
+
+def run_screening():
+    if not S.jd.strip():
+        S.msg = "Add a job description before screening resumes."
+        return
+    if not S.resumes:
+        S.msg = "Select at least one PDF or DOCX resume."
+        return
+
+    extracted, reports = process_uploads(S.resumes)
+    S.upload_reports = reports
+    S.msg = ""
+    if not extracted:
+        S.msg = "No resumes with sufficient readable text were available to rank."
+        return
+
+    S.open = score_all(S.jd, extracted)
+    S.blindres = score_all(S.jd, extracted, blind=True)
+    S.review_statuses = {}
+    S.run_version += 1
+    S.saved_job_id = None
+    S.filter_skills = []
+    S.filter_score = (0, 100)
+    S.filter_min_exp = 0
+    S.filter_unknown_exp = True
+    S.filter_review_status = list(REVIEW_STATUSES)
+
+    source = S.blindres if S.blind else S.open
+    scored, _ = rank_results(source, current_weights())
+    if not persistence_enabled():
+        S.saved_job_id = None
+        S.persistence_error = ""
+    else:
+        try:
+            S.saved_job_id = save_run(S.job_title, S.jd, scored)
+            S.persistence_error = ""
+        except Exception as exc:
+            S.saved_job_id = None
+            S.persistence_error = (
+                "The ranking was created, but its local history could not be saved: "
+                f"{exc}"
+            )
+    S.nav = "Ranked Candidates"
+def results():
+    if S.open is None:
+        return pd.DataFrame(), pd.DataFrame()
+    base = S.blindres if S.blind and S.blindres is not None else S.open
+    weighted_results, ranked = rank_results(base, current_weights())
+    ranked = ranked.copy()
+    ranked["Review status"] = ranked["id"].map(
+        lambda candidate_id: S.review_statuses.get(str(candidate_id), "Needs review")
+    )
+    return weighted_results, ranked
+
+
+def split_skills(value):
+    if not isinstance(value, str) or not value.strip():
+        return set()
+    return {skill.strip() for skill in value.split(",") if skill.strip()}
+
+
+def filter_candidates(
+    candidates,
+    score_range=(0, 100),
+    skills=(),
+    min_experience=0,
+    include_unknown_experience=True,
+    review_statuses=REVIEW_STATUSES,
+):
+    """Return candidates matching all selected filters without changing rank order."""
+    if candidates.empty:
+        return candidates.copy()
+
+    score_min, score_max = score_range
+    mask = candidates["Score"].between(score_min, score_max, inclusive="both")
+    required_skills = set(skills)
+    if required_skills:
+        matched = candidates.apply(
+            lambda row: split_skills(row.get("matched_required", ""))
+            | split_skills(row.get("matched_preferred", "")),
+            axis=1,
+        )
+        mask &= matched.map(lambda candidate_skills: required_skills.issubset(candidate_skills))
+
+    years = pd.to_numeric(candidates["years"], errors="coerce").fillna(0)
+    stated = candidates.get("experience_stated", years > 0).astype(bool)
+    experience_matches = (years >= min_experience) & stated
+    if include_unknown_experience:
+        experience_matches |= ~stated
+    mask &= experience_matches
+
+    if review_statuses is not None:
+        mask &= candidates["Review status"].isin(review_statuses)
+    return candidates.loc[mask].copy()
+
+
+def skill_filter_options(candidates):
+    if candidates.empty:
+        return []
+    skills = set()
+    for column in ("required_skills", "preferred_skills"):
+        if column in candidates:
+            for value in candidates[column].dropna():
+                skills.update(split_skills(value))
+    return sorted(skills, key=str.casefold)
+
+
+def skill_coverage_data(candidates):
+    """Summarize observed skill coverage in the currently filtered candidates."""
+    rows = []
+    if candidates.empty:
+        return pd.DataFrame(columns=["Skill", "Type", "Coverage", "Candidates"])
+    total = len(candidates)
+    for source, skill_type, match_column in (
+        ("required_skills", "Required", "matched_required"),
+        ("preferred_skills", "Preferred", "matched_preferred"),
+    ):
+        if source not in candidates:
+            continue
+        skills = set()
+        for value in candidates[source].dropna():
+            skills.update(split_skills(value))
+        for skill in sorted(skills, key=str.casefold):
+            matched = sum(
+                skill in split_skills(value)
+                for value in candidates[match_column].fillna("")
+            )
+            rows.append(
+                {
+                    "Skill": skill,
+                    "Type": skill_type,
+                    "Coverage": matched / total * 100,
+                    "Candidates": matched,
+                }
+            )
+    return pd.DataFrame(rows, columns=["Skill", "Type", "Coverage", "Candidates"])
+
+
+def render_filters(candidates):
+    with st.sidebar:
+        st.divider()
+        st.subheader("Candidate filters")
+        score_range = st.slider(
+            "Score range",
+            min_value=0,
+            max_value=100,
+            key="filter_score",
+            help="Scores are decision-support signals, not hiring decisions.",
+        )
+        skills = st.multiselect(
+            "Skills matched (all selected)",
+            options=skill_filter_options(candidates),
+            key="filter_skills",
+            help="Keep candidates whose matched required or preferred skills include every selection.",
+        )
+        min_experience = st.slider(
+            "Minimum stated experience (years)",
+            min_value=0,
+            max_value=40,
+            key="filter_min_exp",
+        )
+        include_unknown = st.checkbox(
+            "Include resumes without stated experience",
+            key="filter_unknown_exp",
+        )
+        review_statuses = st.multiselect(
+            "Review status",
+            options=list(REVIEW_STATUSES),
+            key="filter_review_status",
+        )
+    return filter_candidates(
+        candidates,
+        score_range=score_range,
+        skills=skills,
+        min_experience=min_experience,
+        include_unknown_experience=include_unknown,
+        review_statuses=review_statuses,
+    )
+
+
+def reset_filters():
+    S.filter_score = (0, 100)
+    S.filter_skills = []
+    S.filter_min_exp = 0
+    S.filter_unknown_exp = True
+    S.filter_review_status = list(REVIEW_STATUSES)
+
+
+def pool_counts(candidates):
+    counts = {}
+    for column in ("matched_required", "missing_required", "matched_preferred", "missing_preferred"):
+        if column not in candidates:
+            continue
+        for value in candidates[column].fillna(""):
+            for skill in split_skills(value):
+                counts[skill] = counts.get(skill, 0) + 1
+    return counts
+
+
+def explanation_text(row):
+    return (
+        f"Overall score: {row.get('Score', 0):.1f}/100\n"
+        f"TF-IDF similarity contribution: {row.get('tfidf_contribution', 0):.1f} points\n"
+        f"Required skills contribution: {row.get('required_contribution', 0):.1f} points\n"
+        f"Preferred skills contribution: {row.get('preferred_contribution', 0):.1f} points\n"
+        f"Experience contribution: {row.get('experience_contribution', 0):.1f} points\n"
+        f"Education contribution: {row.get('education_contribution', 0):.1f} points\n\n"
+        f"Matched required skills: {row.get('matched_required', '') or 'None detected'}\n"
+        f"Missing required skills: {row.get('missing_required', '') or 'None'}\n"
+        f"Matched preferred skills: {row.get('matched_preferred', '') or 'None detected'}\n"
+        f"Missing preferred skills: {row.get('missing_preferred', '') or 'None'}\n\n"
+        "This ranking is a decision-support signal. Review the source resume and assess "
+        "candidates consistently; it is not a hiring recommendation."
+    )
+
+
+def candidate_name(row):
+    if "Label" in row:
+        return str(row["Label"])
+    return str(row.get("Name", "Candidate"))
+
+
+def render_candidate_table(candidates):
+    display_columns = [
+        ("Rank", "Rank"),
+        ("Label", "Candidate"),
+        ("Score", "Score"),
+        ("Review status", "Review status"),
+        ("years", "Stated experience (years)"),
+        ("matched_skills", "Matched required skills"),
+        ("missing_skills", "Missing required skills"),
+        ("matched_preferred_skills", "Matched preferred skills"),
+    ]
+    available = [(source, label) for source, label in display_columns if source in candidates]
+    table = candidates[[source for source, _ in available]].copy()
+    table.columns = [label for _, label in available]
+    st.dataframe(
+        table,
+        hide_index=True,
+        width="stretch",
+        column_config={
+            "Score": st.column_config.ProgressColumn(
+                "Score",
+                min_value=0,
+                max_value=100,
+                format="%.1f",
+            ),
+            "Stated experience (years)": st.column_config.NumberColumn(
+                "Stated experience (years)",
+                format="%d",
+            ),
+        },
+    )
+
+
+def render_comparison(candidates):
+    if len(candidates) < 2:
+        st.info("At least two candidates must match the current filters to compare them.")
+        return
+    labels = {row["id"]: candidate_name(row) for _, row in candidates.iterrows()}
+    candidate_ids = list(labels)
+    selected = st.multiselect(
+        "Choose up to four candidates",
+        options=candidate_ids,
+        default=[],
+        max_selections=4,
+        format_func=lambda candidate_id: (
+            f"{labels[candidate_id]} (rank {int(candidates.loc[candidates['id'] == candidate_id, 'Rank'].iloc[0])})"
+        ),
+        key=f"compare_candidates_{S.run_version}",
+    )
+    if not selected:
+        st.caption("Select two or more candidates to see a side-by-side comparison.")
+        return
+    compared = candidates[candidates["id"].isin(selected)].copy()
+    columns = [
+        ("Label", "Candidate"),
+        ("Score", "Score"),
+        ("Review status", "Review status"),
+        ("Semantic contribution", "TF-IDF points"),
+        ("Skills contribution", "Required-skill points"),
+        ("Preferred skills contribution", "Preferred-skill points"),
+        ("Experience contribution", "Experience points"),
+        ("Education contribution", "Education points"),
+        ("matched_skills", "Matched required skills"),
+        ("missing_skills", "Missing required skills"),
+        ("matched_preferred_skills", "Matched preferred skills"),
+        ("missing_preferred_skills", "Missing preferred skills"),
+        ("years", "Stated experience (years)"),
+    ]
+    available = [(source, label) for source, label in columns if source in compared]
+    table = compared[[source for source, _ in available]].copy()
+    table.columns = [label for _, label in available]
+    st.dataframe(table, hide_index=True, width="stretch")
+
+
+def render_review_control(row):
+    candidate_id = row["id"]
+    widget_key = f"review_status_{S.run_version}_{candidate_id}"
+    default_status = S.review_statuses.get(str(candidate_id), "Needs review")
+    S.setdefault(widget_key, default_status)
+    st.selectbox(
+        "Manual review status",
+        options=REVIEW_STATUSES,
+        key=widget_key,
+        on_change=_update_review_status,
+        args=(candidate_id, widget_key),
+        help="A recruiter-managed note stored only in this Streamlit session.",
+    )
+
+
+def render_candidate_detail(candidates):
+    if candidates.empty:
+        return
+    labels = {row["id"]: candidate_name(row) for _, row in candidates.iterrows()}
+    selected_id = st.selectbox(
+        "Candidate explanation",
+        options=list(labels),
+        format_func=lambda candidate_id: (
+            f"{labels[candidate_id]} (rank "
+            f"{int(candidates.loc[candidates['id'] == candidate_id, 'Rank'].iloc[0])})"
+        ),
+        key=f"candidate_detail_{S.run_version}",
+    )
+    row = candidates.loc[candidates["id"] == selected_id].iloc[0]
+    st.text(candidate_name(row))
+    render_review_control(row)
+    st.text(explanation_text(row))
+
+
+def render_ranked_candidates(candidates, total_count):
+    st.title("Ranked candidates")
+    st.caption(
+        "Transparent decision-support scores. Review the evidence and source resumes; "
+        "the ranking is not a hiring decision."
+    )
+    if candidates.empty:
+        st.warning("No candidates match the current filters.")
+        st.button("Reset candidate filters", on_click=reset_filters)
+        return
+
+    top_score = float(candidates["Score"].max())
+    mean_score = float(candidates["Score"].mean())
+    reviewed = int(candidates["Review status"].eq("Reviewed").sum())
+    first, second, third, fourth = st.columns(4)
+    first.metric("Candidates shown", f"{len(candidates)} / {total_count}")
+    second.metric("Top score", f"{top_score:.1f}")
+    third.metric("Mean score", f"{mean_score:.1f}")
+    fourth.metric("Marked reviewed", reviewed)
+
+    st.subheader("Candidate ranking")
+    render_candidate_table(candidates)
+    export = export_results(candidates, blind=bool(S.blind))
+    st.download_button(
+        "Download filtered rankings (CSV)",
+        data=export.to_csv(index=False).encode("utf-8"),
+        file_name="candidate_rankings.csv",
+        mime="text/csv",
+        help="Blind mode removes names and contact details from the export.",
+    )
+
+    compare_tab, explanation_tab = st.tabs(["Compare candidates", "Score explanation"])
+    with compare_tab:
+        render_comparison(candidates)
+    with explanation_tab:
+        render_candidate_detail(candidates)
+
+
+def render_analytics(candidates, total_count):
+    st.title("Candidate analytics")
+    st.caption(
+        "Charts summarize the currently filtered candidate pool. They are descriptive "
+        "and do not establish predictive validity, fairness, or job performance."
+    )
+    if candidates.empty:
+        st.info("No candidates match the current filters, so there is nothing to visualize.")
+        return
+    st.caption(f"Showing {len(candidates)} of {total_count} ranked candidates.")
+    score_chart, review_chart = st.columns(2)
+    with score_chart:
+        histogram = px.histogram(
+            candidates,
+            x="Score",
+            nbins=10,
+            title="Score distribution",
+            labels={"Score": "Decision-support score"},
+            color_discrete_sequence=["#1769aa"],
+        )
+        histogram.update_layout(yaxis_title="Number of candidates")
+        st.plotly_chart(histogram, width="stretch")
+    with review_chart:
+        review_counts = (
+            candidates["Review status"]
+            .value_counts()
+            .rename_axis("Review status")
+            .reset_index(name="Candidates")
+        )
+        review_chart_fig = px.bar(
+            review_counts,
+            x="Review status",
+            y="Candidates",
+            title="Manual review status",
+            color="Review status",
+            color_discrete_sequence=["#1769aa", "#3b8c76", "#e29c38"],
+        )
+        st.plotly_chart(review_chart_fig, width="stretch")
+
+    skill_data = skill_coverage_data(candidates)
+    if not skill_data.empty:
+        st.subheader("Required and preferred skill coverage")
+        skill_chart = px.bar(
+            skill_data,
+            x="Skill",
+            y="Coverage",
+            color="Type",
+            barmode="group",
+            title="Share of filtered candidates matching each job skill",
+            labels={"Coverage": "Candidates matched (%)"},
+            color_discrete_sequence=["#1769aa", "#3b8c76"],
+        )
+        skill_chart.update_yaxes(range=[0, 100], ticksuffix="%")
+        st.plotly_chart(skill_chart, width="stretch")
+        with st.expander("View skill coverage data"):
+            st.dataframe(skill_data, hide_index=True, width="stretch")
+    else:
+        st.info("No required or preferred skills were identified for this job description.")
+
+    component_columns = [
+        ("Semantic contribution", "TF-IDF similarity"),
+        ("Skills contribution", "Required skills"),
+        ("Preferred skills contribution", "Preferred skills"),
+        ("Experience contribution", "Experience"),
+        ("Education contribution", "Education"),
+    ]
+    available = [(key, label) for key, label in component_columns if key in candidates]
+    component_data = pd.DataFrame(
+        [
+            {"Component": label, "Mean contribution (points)": candidates[key].mean()}
+            for key, label in available
+        ]
+    )
+    if not component_data.empty:
+        st.subheader("Average score contributions")
+        component_chart = px.bar(
+            component_data,
+            x="Component",
+            y="Mean contribution (points)",
+            title="Mean contribution by scoring component",
+            labels={"Mean contribution (points)": "Points"},
+            color="Component",
+            color_discrete_sequence=px.colors.qualitative.Safe,
+        )
+        st.plotly_chart(component_chart, width="stretch")
+        with st.expander("View component averages"):
+            st.dataframe(component_data, hide_index=True, width="stretch")
+
+    st.caption(
+        "Skill coverage counts detected text matches, not demonstrated proficiency. "
+        "Experience and education contribute only when the job description specifies "
+        "those requirements."
+    )
+
+
+def render_dashboard():
+    st.title("Hiring AI")
+    st.subheader("Resume screening workspace")
+    st.write(
+        "Compare resumes against a job description with transparent text-matching "
+        "signals and recruiter-controlled review notes."
+    )
+
+    current_count = len(S.open) if S.open is not None else 0
+    history_rows = pd.DataFrame()
+    history_error = None
+    try:
+        history_rows = (
+            history(blind=bool(S.blind)) if persistence_enabled() else pd.DataFrame()
+        )
+        if S.blind and not history_rows.empty:
+            history_rows["job"] = "Hidden in blind mode"
+    except Exception as exc:
+        history_error = str(exc)
+
+    first, second, third = st.columns(3)
+    first.metric("Candidates in current screening", current_count)
+    second.metric("Saved candidate records", len(history_rows))
+    third.metric("Blind screening", "On" if S.blind else "Off")
+
+    st.subheader("Get started")
+    st.write(
+        "1. Add the role requirements.  2. Upload readable PDF or DOCX resumes.  "
+        "3. Review the ranking and compare evidence."
+    )
+    st.info(
+        "Privacy: screening history is stored in the local SQLite database and may "
+        "contain candidate names, contact details, and job descriptions. Enable blind screening before "
+        "processing to pseudonymize saved candidate records and exports. The app does "
+        "not upload resumes to an external AI service."
+    )
+    if not persistence_enabled():
+        st.success(
+            "Local persistence is disabled for this deployment. Candidate data and "
+            "screening history are retained only in the current app session."
+        )
+    with st.expander("Previous screenings", expanded=False):
+        if history_error:
+            st.error(f"Could not load local screening history: {history_error}")
+        elif history_rows.empty:
+            st.info("No saved screening history is available.")
+        else:
+            if not S.blind:
+                st.warning(
+                    "This local history can contain candidate-identifying information. "
+                    "Use blind screening for future runs when appropriate."
+                )
+            visible_columns = [
+                column
+                for column in ("job", "screened_on", "candidate", "score", "status")
+                if column in history_rows
+            ]
+            st.dataframe(
+                history_rows[visible_columns],
+                hide_index=True,
+                width="stretch",
+            )
+
+
+def render_job_description():
+    st.title("Job description")
+    st.caption("Describe the role and requirements used to compare uploaded resumes.")
+    S.job_title = st.text_input("Job title", value=S.job_title, max_chars=160)
+    uploaded_job = st.file_uploader(
+        "Optional job description file",
+        type=["txt", "pdf", "docx"],
+        help="Load a UTF-8 text, PDF, or DOCX job description.",
+        key="job_description_file",
+    )
+    if uploaded_job is not None:
+        try:
+            if uploaded_job.name.casefold().endswith(".txt"):
+                content = uploaded_job.getvalue().decode("utf-8-sig")
+            else:
+                content = read_resume(uploaded_job)
+            if not content.strip():
+                st.error("The selected job description file is empty.")
+            elif S.jdfile != uploaded_job.name:
+                S.jd = content
+                S.jdfile = uploaded_job.name
+                st.success("Job description loaded from the selected file.")
+        except UnicodeDecodeError:
+            st.error("The selected file is not valid UTF-8 text.")
+        except ResumeExtractionError as error:
+            st.error(f"Could not read the job description file: {error}")
+    S.jd = st.text_area(
+        "Job description",
+        value=S.jd,
+        height=300,
+        placeholder="Paste the role summary, required skills, preferred skills, and stated experience or education requirements.",
+        help="Only requirements stated here contribute to skill, experience, or education matching.",
+    )
+    if S.jd.strip():
+        st.caption(f"Description length: {len(S.jd.split())} words.")
+    else:
+        st.info("Add a job description to continue.")
+
+
+def render_upload_resumes():
+    st.title("Upload resumes")
+    st.caption(
+        "Upload PDF or DOCX resumes individually, or provide a ZIP archive. "
+        "Files are processed locally for this screening."
+    )
+    st.warning(
+        "Only upload resumes you are authorized to process. Do not upload sensitive "
+        "candidate files to a shared or public machine."
+    )
+    files = st.file_uploader(
+        "Choose resume files",
+        type=["pdf", "docx", "zip"],
+        accept_multiple_files=True,
+        help="Duplicate files, invalid documents, and documents with insufficient text are excluded.",
+        key="resume_files",
+    )
+    if files:
+        S.resumes = files
+        total_bytes = sum(file.size for file in files)
+        st.caption(f"{len(files)} file(s) selected · {total_bytes / (1024 * 1024):.1f} MB total.")
+    else:
+        S.resumes = []
+        st.info("No resume files selected.")
+
+    if S.msg:
+        st.warning(S.msg)
+    if st.button(
+        "Screen selected resumes",
+        type="primary",
+        on_click=run_screening,
+    ):
+        if S.msg:
+            st.warning(S.msg)
+        elif S.open is not None:
+            st.success(
+                f"Screening complete. {len(S.open)} resume(s) had sufficient text to rank."
+            )
+            if S.persistence_error:
+                st.error(S.persistence_error)
+
+    if S.upload_reports:
+        st.subheader("File processing results")
+        reports = pd.DataFrame(S.upload_reports)
+        if not reports.empty:
+            if S.blind and "name" in reports:
+                reports = reports.copy()
+                reports["name"] = [
+                    f"File {index + 1}" for index in range(len(reports))
+                ]
+            st.dataframe(reports, hide_index=True, width="stretch")
+            successful = int(
+                reports.get("status", pd.Series(dtype=str))
+                .astype(str)
+                .str.casefold()
+                .eq("success")
+                .sum()
+            )
+            st.caption(
+                f"{successful} processing entries succeeded · "
+                f"{len(reports) - successful} failed or skipped."
+            )
+
+
+def render_scoring_controls():
+    st.subheader("Scoring weights")
+    st.caption("Adjust component weights. The app normalizes them to sum to 1.")
+    columns = st.columns(5)
+    for (label, key), column in zip(WEIGHT_KEYS.items(), columns):
+        with column:
+            st.slider(
+                label,
+                min_value=0,
+                max_value=100,
+                step=5,
+                key=key,
+                on_change=sync,
+            )
+    st.caption("Weights are applied to this session's current screening and saved score.")
+
+
+def render_rankings_page(candidates, total_count):
+    render_scoring_controls()
+    if S.persistence_error:
+        st.error(f"Could not update saved screening history: {S.persistence_error}")
+    render_ranked_candidates(candidates, total_count)
+
+
+def render_analytics_page(candidates, total_count):
+    render_scoring_controls()
+    if S.persistence_error:
+        st.error(f"Could not update saved screening history: {S.persistence_error}")
+    render_analytics(candidates, total_count)
+
+
+with st.sidebar:
+    st.title("Hiring AI")
+    st.caption("Resume screening · decision support")
+    page = st.radio("Navigate", PAGES, key="nav", label_visibility="visible")
+    st.divider()
+    st.toggle(
+        "Blind screening",
+        key="blind",
+        help="Hide candidate identity in rankings, analytics, history, and exports.",
+        on_change=sync,
+    )
+    st.caption(
+        "Blind mode reduces direct identifiers; it does not guarantee anonymization."
+    )
+    current_results = results()[1] if S.open is not None else pd.DataFrame()
+    filtered_results = current_results
+
+if page in ("Ranked Candidates", "Analytics") and not current_results.empty:
+    filtered_results = render_filters(current_results)
+
+if page == "Dashboard":
+    render_dashboard()
+elif page == "Job Description":
+    render_job_description()
+elif page == "Upload Resumes":
+    render_upload_resumes()
+elif page == "Ranked Candidates":
+    if S.open is None:
+        st.title("Ranked candidates")
+        st.info("Complete a screening to view candidate rankings.")
+    else:
+        render_rankings_page(filtered_results, len(current_results))
+elif page == "Analytics":
+    if S.open is None:
+        st.title("Candidate analytics")
+        st.info("Complete a screening to view analytics.")
+    else:
+        render_analytics_page(filtered_results, len(current_results))

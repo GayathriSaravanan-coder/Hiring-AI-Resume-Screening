@@ -1,0 +1,181 @@
+import ast
+import io
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from docx import Document
+from streamlit.testing.v1 import AppTest
+
+from src import db
+from src.screening import score_all
+
+
+ROOT = Path(__file__).resolve().parents[1]
+APP_FILE = ROOT / "app.py"
+JOB_DESCRIPTION = "Required: Python and SQL. Preferred: Tableau."
+CANDIDATES = [
+    {
+        "name": "<script>alert('candidate')</script>",
+        "text": "Python SQL Tableau; 5 years experience",
+    },
+    {
+        "name": "Private Candidate",
+        "text": "Python developer with 2 years experience",
+    },
+    {
+        "name": "Candidate Without Stated Experience",
+        "text": "Python and SQL developer",
+    },
+]
+
+
+def make_docx(text):
+    document = Document()
+    document.add_paragraph(text)
+    buffer = io.BytesIO()
+    document.save(buffer)
+    return buffer.getvalue()
+
+
+class DashboardUITests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.db_path = patch.object(db, "DB", Path(self.temp_dir.name) / "screening.db")
+        self.db_path.start()
+        self.addCleanup(self.db_path.stop)
+        self.addCleanup(self.temp_dir.cleanup)
+        self.app = AppTest.from_file(str(APP_FILE)).run()
+
+    def seed_screening(self):
+        self.app.session_state["open"] = score_all(JOB_DESCRIPTION, CANDIDATES)
+        self.app.session_state["blindres"] = score_all(
+            JOB_DESCRIPTION, CANDIDATES, blind=True
+        )
+        self.app.session_state["nav"] = "Ranked Candidates"
+        self.app.run()
+
+    def test_dashboard_and_existing_pages_render_without_errors(self):
+        self.assertFalse(self.app.exception)
+        self.app.radio(key="nav").set_value("Job Description").run()
+        self.assertFalse(self.app.exception)
+        self.assertEqual(len(self.app.text_area), 1)
+
+        self.app.radio(key="nav").set_value("Upload Resumes").run()
+        self.assertFalse(self.app.exception)
+        self.assertTrue(any("Choose resume files" in item.label for item in self.app.file_uploader))
+
+    def test_filters_comparison_review_status_and_analytics(self):
+        self.seed_screening()
+        self.assertFalse(self.app.exception)
+        self.assertEqual(len(self.app.dataframe[0].value), 3)
+
+        self.app.multiselect(key="filter_skills").set_value(["tableau"]).run()
+        self.assertEqual(len(self.app.dataframe[0].value), 1)
+        self.assertEqual(
+            self.app.dataframe[0].value["Candidate"].iloc[0],
+            "<script>alert('candidate')</script>",
+        )
+
+        self.app.multiselect(key="filter_skills").set_value([]).run()
+        self.app.slider(key="filter_min_exp").set_value(4).run()
+        self.assertEqual(len(self.app.dataframe[0].value), 2)
+        self.app.checkbox(key="filter_unknown_exp").set_value(False).run()
+        self.assertEqual(len(self.app.dataframe[0].value), 1)
+        self.app.slider(key="filter_min_exp").set_value(0).run()
+        self.app.checkbox(key="filter_unknown_exp").set_value(True).run()
+
+        self.app.slider(key="filter_score").set_value((100, 100)).run()
+        self.assertTrue(any("No candidates match" in item.value for item in self.app.warning))
+        self.app.slider(key="filter_score").set_value((0, 100)).run()
+
+        self.app.multiselect(key="compare_candidates_0").set_value([0, 1, 2]).run()
+        self.assertGreaterEqual(len(self.app.dataframe), 2)
+
+        self.app.selectbox(key="review_status_0_0").set_value("Reviewed").run()
+        self.app.multiselect(key="filter_review_status").set_value(["Reviewed"]).run()
+        self.assertEqual(len(self.app.dataframe[0].value), 1)
+        self.assertEqual(
+            self.app.dataframe[0].value["Review status"].iloc[0],
+            "Reviewed",
+        )
+
+        self.app.radio(key="nav").set_value("Analytics").run()
+        self.assertFalse(self.app.exception)
+        self.assertEqual(len(self.app.get("plotly_chart")), 4)
+
+    def test_blind_mode_hides_identifiers_across_rankings_and_analytics(self):
+        self.seed_screening()
+        self.app.toggle(key="blind").set_value(True).run()
+        self.assertFalse(self.app.exception)
+        for element in self.app.dataframe:
+            self.assertNotIn("Private Candidate", element.value.to_string())
+            self.assertNotIn("<script>", element.value.to_string())
+
+        self.app.radio(key="nav").set_value("Analytics").run()
+        self.assertFalse(self.app.exception)
+        for element in self.app.get("plotly_chart"):
+            self.assertNotIn("Private Candidate", str(element.value))
+            self.assertNotIn("<script>", str(element.value))
+
+    def test_user_content_is_never_interpolated_into_unsafe_html(self):
+        tree = ast.parse(APP_FILE.read_text(encoding="utf-8"))
+        unsafe_calls = []
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            if any(
+                keyword.arg == "unsafe_allow_html"
+                and isinstance(keyword.value, ast.Constant)
+                and keyword.value.value is True
+                for keyword in node.keywords
+            ):
+                unsafe_calls.append(node)
+
+        self.assertEqual(len(unsafe_calls), 1)
+        self.assertIsInstance(unsafe_calls[0].args[0], ast.Constant)
+        self.assertIn("<style>", unsafe_calls[0].args[0].value)
+
+    def test_upload_to_saved_ranking_workflow_and_blind_persistence(self):
+        self.app.session_state["jd"] = JOB_DESCRIPTION
+        self.app.radio(key="nav").set_value("Upload Resumes").run()
+        self.app.file_uploader(key="resume_files").set_value(
+            (
+                "candidate.docx",
+                make_docx(
+                    "Python SQL analytics data scientist with five years of "
+                    "experience building data products and dashboards."
+                ),
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
+        ).run()
+        self.assertFalse(self.app.exception)
+        self.app.button[0].click().run()
+        self.assertFalse(self.app.exception)
+        self.assertEqual(len(self.app.session_state["open"]), 1)
+        self.assertEqual(self.app.session_state["nav"], "Ranked Candidates")
+        self.assertTrue(any("Ranked candidates" in item.value for item in self.app.title))
+        displayed_score = float(self.app.dataframe[0].value["Score"].iloc[0])
+        with sqlite3.connect(db.DB) as connection:
+            stored_score = connection.execute("SELECT score FROM scores").fetchone()[0]
+        self.assertEqual(displayed_score, stored_score)
+
+        self.app.slider(key="w_sk").set_value(100).run()
+        displayed_score = float(self.app.dataframe[0].value["Score"].iloc[0])
+        with sqlite3.connect(db.DB) as connection:
+            stored_score = connection.execute("SELECT score FROM scores").fetchone()[0]
+        self.assertEqual(displayed_score, stored_score)
+
+        self.app.toggle(key="blind").set_value(True).run()
+        with sqlite3.connect(db.DB) as connection:
+            saved_identity = connection.execute(
+                "SELECT c.name, c.email, c.phone FROM candidates c"
+            ).fetchone()
+        self.assertEqual(saved_identity, ("Candidate 1", "Not found", "Not found"))
+        self.assertEqual(self.app.dataframe[0].value["Candidate"].iloc[0], "Candidate 1")
+
+
+if __name__ == "__main__":
+    unittest.main()
