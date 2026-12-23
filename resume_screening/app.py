@@ -92,7 +92,7 @@ st.markdown(
     .stApp { background: var(--canvas); }
     [data-testid="stAppViewContainer"] .main .block-container {
         max-width: 1380px;
-        padding: 2.2rem 2.5rem 4rem;
+        padding: 1.15rem 2.5rem 3rem;
     }
     [data-testid="stSidebar"] {
         background: #ffffff;
@@ -104,11 +104,25 @@ st.markdown(
         font-size: 0.88rem;
     }
     [data-testid="stRadio"] label { font-weight: 550; }
+    [data-testid="stSidebar"] [data-testid="stButton"] > button {
+        justify-content: flex-start;
+        min-height: 2.85rem;
+        padding-left: 0.9rem;
+        border-color: transparent;
+        text-align: left;
+    }
+    [data-testid="stSidebar"] [data-testid="stBaseButton-primary"] {
+        background: #e7f5f2;
+        color: #116e68;
+        border-color: #cde8e3;
+        box-shadow: none;
+    }
     [data-testid="stMetric"] {
         background: var(--surface);
         border: 1px solid var(--border);
         border-radius: 16px;
-        padding: 1.15rem 1.25rem;
+        min-height: 112px;
+        padding: 1rem 1.2rem;
         box-shadow: 0 5px 18px rgba(35, 58, 69, 0.045);
     }
     [data-testid="stMetricLabel"] { color: var(--muted); }
@@ -155,8 +169,8 @@ st.markdown(
         background: linear-gradient(115deg, #e8f6f3 0%, #f1effb 100%);
         border: 1px solid #e1ecea;
         border-radius: 24px;
-        padding: clamp(1.7rem, 4vw, 3.2rem);
-        margin: 0.2rem 0 1.6rem;
+        padding: clamp(1.25rem, 3vw, 2.1rem) clamp(1.4rem, 3.5vw, 2.6rem);
+        margin: 0 0 1.2rem;
     }
     .hero::after {
         content: "";
@@ -183,7 +197,7 @@ st.markdown(
     .hero-title {
         max-width: 760px;
         color: #203b43;
-        font-size: clamp(2.15rem, 5vw, 3.5rem);
+        font-size: clamp(2rem, 4.1vw, 3rem);
         line-height: 1.08;
         letter-spacing: -0.055em;
         font-weight: 740;
@@ -194,7 +208,7 @@ st.markdown(
         color: #526b70;
         font-size: 1.05rem;
         line-height: 1.65;
-        margin: 1rem 0 0;
+        margin: 0.7rem 0 0;
     }
     .section-kicker {
         color: #71858a;
@@ -210,7 +224,7 @@ st.markdown(
     }
     @media (max-width: 900px) {
         [data-testid="stAppViewContainer"] .main .block-container {
-            padding: 1.4rem 1.2rem 2.5rem;
+            padding: 1rem 1.2rem 2.5rem;
         }
     }
     @media (max-width: 600px) {
@@ -293,6 +307,37 @@ def navigate(page):
     S.nav = page
 
 
+NAV_ITEMS = (
+    ("Dashboard", ":material/dashboard:", "nav_dashboard"),
+    ("Job Description", ":material/work_outline:", "nav_job_description"),
+    ("Upload Resumes", ":material/drive_folder_upload:", "nav_upload_resumes"),
+    ("Ranked Candidates", ":material/leaderboard:", "nav_ranked_candidates"),
+    ("Analytics", ":material/monitoring:", "nav_analytics"),
+)
+
+
+def render_sidebar_navigation():
+    st.markdown("### Hiring AI")
+    st.caption("Candidate workspace")
+    for label, icon, key in NAV_ITEMS:
+        st.button(
+            label,
+            key=key,
+            icon=icon,
+            type="primary" if S.nav == label else "secondary",
+            width="stretch",
+            on_click=navigate,
+            args=(label,),
+        )
+    st.divider()
+    st.toggle(
+        "Blind screening",
+        key="blind",
+        help="Hide candidate identity in rankings, history, and exports.",
+        on_change=sync,
+    )
+
+
 def run_screening():
     if not S.jd.strip():
         S.msg = "Add a job description before screening resumes."
@@ -334,7 +379,6 @@ def run_screening():
                 "The ranking was created, but its local history could not be saved: "
                 f"{exc}"
             )
-    S.nav = "Ranked Candidates"
 def results():
     if S.open is None:
         return pd.DataFrame(), pd.DataFrame()
@@ -814,6 +858,7 @@ def render_dashboard():
     with start_col:
         st.button(
             "✦  Create job description",
+            key="start_job_description",
             width="stretch",
             on_click=navigate,
             args=("Job Description",),
@@ -821,6 +866,7 @@ def render_dashboard():
     with upload_col:
         st.button(
             "↑  Upload resumes",
+            key="start_upload_resumes",
             width="stretch",
             on_click=navigate,
             args=("Upload Resumes",),
@@ -828,24 +874,35 @@ def render_dashboard():
     with explore_col:
         st.button(
             "◎  View candidate rankings",
+            key="start_rankings",
             width="stretch",
             on_click=navigate,
             args=("Ranked Candidates",),
         )
     with st.expander("Privacy and data handling", expanded=False):
-        st.caption(
-            "Resume files are processed locally. Screening history may contain "
-            "candidate details and job descriptions. Blind mode reduces direct "
-            "identifiers but does not guarantee anonymization."
-        )
-    if not persistence_enabled():
-        st.success(
-            "Local persistence is disabled for this deployment. Candidate data and "
-            "screening history are retained only in the current app session."
-        )
+        if persistence_enabled():
+            st.caption(
+                "Resume files are processed locally. Screening history, which may "
+                "contain candidate details and job descriptions, is saved to the "
+                "local SQLite database. Uploaded resume text remains in the current "
+                "session. Blind mode reduces direct identifiers but does not "
+                "guarantee anonymization."
+            )
+        else:
+            st.caption(
+                "Persistence is disabled. Uploaded resumes and screening results "
+                "remain in the current app session only and are not saved to SQLite. "
+                "They are lost when the session ends. Blind mode reduces direct "
+                "identifiers but does not guarantee anonymization."
+            )
     with st.expander("Previous screenings", expanded=False):
         if history_error:
             st.error(f"Could not load local screening history: {history_error}")
+        elif not persistence_enabled():
+            st.info(
+                "History is disabled for this deployment. Results last only for "
+                "the current app session."
+            )
         elif history_rows.empty:
             st.info("No saved screening history is available.")
         else:
@@ -902,43 +959,111 @@ def render_job_description():
 
 
 def render_upload_resumes():
-    st.markdown('<div class="section-kicker">Step 2 · Add candidates</div>', unsafe_allow_html=True)
+    st.markdown('<div class="section-kicker">CANDIDATE INTAKE</div>', unsafe_allow_html=True)
     st.title("Upload resumes")
-    st.caption("Choose PDF or DOCX files, or a ZIP archive. Files are processed locally.")
+    st.caption("Drop resumes below to validate and extract their text locally.")
     st.caption("Only upload resumes you’re authorized to process.")
+    if not S.jd.strip():
+        st.info("Add a job description before screening candidates.")
+        st.button(
+            "Add job description",
+            key="upload_add_job",
+            icon=":material/work_outline:",
+            on_click=navigate,
+            args=("Job Description",),
+        )
+
     files = st.file_uploader(
-        "Choose resume files",
+        "Drop PDF or DOCX resumes here",
         type=["pdf", "docx", "zip"],
         accept_multiple_files=True,
-        help="Duplicate files, invalid documents, and documents with insufficient text are excluded.",
+        help="PDF and DOCX are supported individually or inside one ZIP archive.",
         key="resume_files",
     )
     if files:
         S.resumes = files
         total_bytes = sum(file.size for file in files)
-        st.caption(f"{len(files)} file(s) selected · {total_bytes / (1024 * 1024):.1f} MB total.")
+        summary_col, size_col = st.columns(2)
+        summary_col.metric("Files ready", len(files))
+        size_col.metric("Selected size", f"{total_bytes / (1024 * 1024):.1f} MB")
+        st.caption(
+            "We check file type, archive safety, readable text, and duplicate content "
+            "when you start processing."
+        )
     else:
         S.resumes = []
-        st.info("No resume files selected.")
+        st.caption("PDF and DOCX · 20 MB per file · ZIP archives are checked for safety.")
 
-    if S.msg:
-        st.warning(S.msg)
     if st.button(
-        "Screen selected resumes",
+        "Validate and process resumes",
+        key="process_resumes",
         type="primary",
-        on_click=run_screening,
+        icon=":material/auto_awesome:",
+        width="stretch",
+        disabled=not files or not S.jd.strip(),
     ):
-        if S.msg:
-            st.warning(S.msg)
-        elif S.open is not None:
+        S.msg = ""
+        with st.status(
+            "Checking files and extracting resume text…",
+            expanded=True,
+        ) as progress:
+            run_screening()
+            accepted = sum(
+                report.get("status") == "success"
+                for report in S.upload_reports
+            )
+            skipped = sum(
+                report.get("status") == "skipped"
+                for report in S.upload_reports
+            )
+            failed = sum(
+                report.get("status") == "failure"
+                for report in S.upload_reports
+            )
+            if S.open is not None:
+                progress.update(
+                    label=f"Ready to review · {len(S.open)} resume(s) processed",
+                    state="complete",
+                    expanded=False,
+                )
+            else:
+                progress.update(
+                    label="No resumes were ready to rank",
+                    state="error",
+                    expanded=True,
+                )
+
+        report_statuses = [
+            str(report.get("status", "")).casefold()
+            for report in S.upload_reports
+        ]
+        failed_count = report_statuses.count("failure")
+        skipped_count = report_statuses.count("skipped")
+        if S.open is not None:
             st.success(
-                f"Screening complete. {len(S.open)} resume(s) had sufficient text to rank."
+                f"{len(S.open)} resume(s) are ready. "
+                f"{skipped_count} duplicate or unsupported item(s) skipped; "
+                f"{failed_count} item(s) need attention."
+            )
+            st.button(
+                "Continue to ranked candidates",
+                key="continue_rankings",
+                icon=":material/arrow_forward:",
+                type="primary",
+                on_click=navigate,
+                args=("Ranked Candidates",),
             )
             if S.persistence_error:
                 st.error(S.persistence_error)
+        elif S.msg:
+            st.warning(S.msg)
+            st.caption(
+                "Check the file results below. Common causes include a password-protected "
+                "PDF, an invalid document, an empty file, or text that could not be extracted."
+            )
 
     if S.upload_reports:
-        st.subheader("File processing results")
+        st.subheader("File assistant")
         reports = pd.DataFrame(S.upload_reports)
         if not reports.empty:
             if S.blind and "name" in reports:
@@ -946,17 +1071,24 @@ def render_upload_resumes():
                 reports["name"] = [
                     f"File {index + 1}" for index in range(len(reports))
                 ]
+            reports = reports.rename(
+                columns={
+                    "name": "File",
+                    "status": "Status",
+                    "message": "What happened",
+                }
+            )
             st.dataframe(reports, hide_index=True, width="stretch")
             successful = int(
-                reports.get("status", pd.Series(dtype=str))
+                reports.get("Status", pd.Series(dtype=str))
                 .astype(str)
                 .str.casefold()
                 .eq("success")
                 .sum()
             )
             st.caption(
-                f"{successful} processing entries succeeded · "
-                f"{len(reports) - successful} failed or skipped."
+                f"{successful} file-processing entries succeeded · "
+                f"{failed_count} failed · {skipped_count} skipped."
             )
 
 
@@ -990,17 +1122,10 @@ def render_analytics_page(candidates, total_count):
 
 
 with st.sidebar:
-    st.title("Hiring AI")
-    page = st.radio("Workspace", PAGES, key="nav", label_visibility="visible")
-    st.divider()
-    st.toggle(
-        "Blind screening",
-        key="blind",
-        help="Hide candidate identity in rankings, history, and exports.",
-        on_change=sync,
-    )
+    render_sidebar_navigation()
     current_results = results()[1] if S.open is not None else pd.DataFrame()
     filtered_results = current_results
+page = S.nav
 
 if page in ("Ranked Candidates", "Analytics") and not current_results.empty:
     filtered_results = render_filters(current_results)

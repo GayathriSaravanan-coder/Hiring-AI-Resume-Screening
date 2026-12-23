@@ -49,6 +49,16 @@ class DashboardUITests(unittest.TestCase):
         self.addCleanup(self.temp_dir.cleanup)
         self.app = AppTest.from_file(str(APP_FILE)).run()
 
+    def select_page(self, page):
+        key = {
+            "Dashboard": "nav_dashboard",
+            "Job Description": "nav_job_description",
+            "Upload Resumes": "nav_upload_resumes",
+            "Ranked Candidates": "nav_ranked_candidates",
+            "Analytics": "nav_analytics",
+        }[page]
+        self.app.button(key=key).click().run()
+
     def seed_screening(self):
         self.app.session_state["open"] = score_all(JOB_DESCRIPTION, CANDIDATES)
         self.app.session_state["blindres"] = score_all(
@@ -59,17 +69,15 @@ class DashboardUITests(unittest.TestCase):
 
     def test_dashboard_and_existing_pages_render_without_errors(self):
         self.assertFalse(self.app.exception)
-        self.app.button[0].click().run()
+        self.app.button(key="start_job_description").click().run()
         self.assertFalse(self.app.exception)
         self.assertEqual(self.app.session_state["nav"], "Job Description")
 
-        self.app.radio(key="nav").set_value("Job Description").run()
-        self.assertFalse(self.app.exception)
         self.assertEqual(len(self.app.text_area), 1)
 
-        self.app.radio(key="nav").set_value("Upload Resumes").run()
+        self.select_page("Upload Resumes")
         self.assertFalse(self.app.exception)
-        self.assertTrue(any("Choose resume files" in item.label for item in self.app.file_uploader))
+        self.assertTrue(any("Drop PDF or DOCX resumes here" in item.label for item in self.app.file_uploader))
 
     def test_filters_comparison_review_status_and_analytics(self):
         self.seed_screening()
@@ -106,7 +114,7 @@ class DashboardUITests(unittest.TestCase):
             "Reviewed",
         )
 
-        self.app.radio(key="nav").set_value("Analytics").run()
+        self.select_page("Analytics")
         self.assertFalse(self.app.exception)
         self.assertEqual(len(self.app.get("plotly_chart")), 4)
 
@@ -118,7 +126,7 @@ class DashboardUITests(unittest.TestCase):
             self.assertNotIn("Private Candidate", element.value.to_string())
             self.assertNotIn("<script>", element.value.to_string())
 
-        self.app.radio(key="nav").set_value("Analytics").run()
+        self.select_page("Analytics")
         self.assertFalse(self.app.exception)
         for element in self.app.get("plotly_chart"):
             self.assertNotIn("Private Candidate", str(element.value))
@@ -146,21 +154,30 @@ class DashboardUITests(unittest.TestCase):
 
     def test_upload_to_saved_ranking_workflow_and_blind_persistence(self):
         self.app.session_state["jd"] = JOB_DESCRIPTION
-        self.app.radio(key="nav").set_value("Upload Resumes").run()
-        self.app.file_uploader(key="resume_files").set_value(
-            (
-                "candidate.docx",
-                make_docx(
+        self.select_page("Upload Resumes")
+        duplicate_docx = make_docx(
                     "Python SQL analytics data scientist with five years of "
                     "experience building data products and dashboards."
-                ),
-                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            )
-        ).run()
+                )
+        mime_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        self.app.file_uploader(key="resume_files").set_value([
+            ("candidate.docx", duplicate_docx, mime_type),
+            ("candidate-copy.docx", duplicate_docx, mime_type),
+        ]).run()
         self.assertFalse(self.app.exception)
-        self.app.button[0].click().run()
+        self.app.button(key="process_resumes").click().run()
         self.assertFalse(self.app.exception)
         self.assertEqual(len(self.app.session_state["open"]), 1)
+        self.assertEqual(self.app.session_state["nav"], "Upload Resumes")
+        self.assertTrue(any("ready" in item.value for item in self.app.success))
+        self.assertTrue(
+            self.app.dataframe[0].value["What happened"]
+            .astype(str)
+            .str.contains("Duplicate resume text")
+            .any()
+        )
+        self.app.button(key="continue_rankings").click().run()
+        self.assertFalse(self.app.exception)
         self.assertEqual(self.app.session_state["nav"], "Ranked Candidates")
         self.assertTrue(any("Ranked candidates" in item.value for item in self.app.title))
         displayed_score = float(self.app.dataframe[0].value["Score"].iloc[0])
@@ -181,6 +198,39 @@ class DashboardUITests(unittest.TestCase):
             ).fetchone()
         self.assertEqual(saved_identity, ("Candidate 1", "Not found", "Not found"))
         self.assertEqual(self.app.dataframe[0].value["Candidate"].iloc[0], "Candidate 1")
+
+    def test_persistence_disabled_is_disclosed_without_success_banner(self):
+        with patch.dict(
+            "os.environ", {"HIRING_AI_DISABLE_PERSISTENCE": "true"}, clear=False
+        ):
+            app = AppTest.from_file(str(APP_FILE)).run()
+
+        self.assertFalse(app.exception)
+        self.assertFalse(app.success)
+        self.assertTrue(
+            any("not saved to SQLite" in str(item.value) for item in app.caption)
+        )
+        self.assertTrue(
+            any("lost when the session ends" in str(item.value) for item in app.caption)
+        )
+
+    def test_upload_assistant_reports_invalid_files_and_requires_job_description(self):
+        self.select_page("Upload Resumes")
+        self.app.file_uploader(key="resume_files").set_value(
+            ("broken.docx", b"not a DOCX package", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        ).run()
+        self.assertFalse(self.app.exception)
+        self.assertTrue(self.app.button(key="process_resumes").disabled)
+
+        self.app.session_state["jd"] = JOB_DESCRIPTION
+        self.app.run()
+        self.app.button(key="process_resumes").click().run()
+        self.assertFalse(self.app.exception)
+        self.assertIsNone(self.app.session_state["open"])
+        self.assertTrue(any("No resumes were ready to rank" in item.label for item in self.app.status))
+        reports = self.app.dataframe[0].value
+        self.assertEqual(reports["Status"].iloc[0], "failure")
+        self.assertIn("invalid or corrupted", reports["What happened"].iloc[0])
 
 
 if __name__ == "__main__":
