@@ -90,16 +90,17 @@ st.markdown(
         color: var(--ink);
     }
     .stApp { background: var(--canvas); }
-    [data-testid="stAppViewContainer"] .main .block-container {
+    [data-testid="stMainBlockContainer"] {
         max-width: 100%;
-        padding: 0.35rem clamp(1rem, 3vw, 3rem) 3rem;
+        box-sizing: border-box;
+        padding: 0.4rem clamp(1rem, 3vw, 3rem) 3rem !important;
     }
     [data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"] {
         display: none !important;
     }
     .st-key-topbar {
-        padding: 0.55rem 0 0.45rem;
-        margin-bottom: 0.6rem;
+        padding: 0.25rem 0 0.35rem;
+        margin-bottom: -0.5rem;
         border-bottom: 1px solid var(--border);
     }
     .st-key-topbar [data-testid="stHorizontalBlock"] { align-items: center; gap: 1.1rem; }
@@ -114,7 +115,7 @@ st.markdown(
     [data-testid="stRadio"] > label { display: none; }
     [data-testid="stRadio"] [role="radiogroup"] {
         display: flex;
-        flex-wrap: wrap;
+        flex-wrap: nowrap;
         justify-content: center;
         gap: 0.3rem;
     }
@@ -130,7 +131,10 @@ st.markdown(
         white-space: nowrap;
         transition: color 120ms ease, background 120ms ease, border-color 120ms ease;
     }
-    [data-testid="stRadio"] [role="radiogroup"] label:has(input:checked) {
+    [data-testid="stRadio"] [data-testid="stRadioOption"] > div > div:first-child {
+        display: none !important;
+    }
+    [data-testid="stRadio"] [role="radiogroup"] [data-testid="stRadioOption"][data-selected="true"] {
         background: var(--teal-soft);
         border-color: #cde8e3;
         color: var(--accent-dark);
@@ -250,8 +254,8 @@ st.markdown(
         outline-offset: 2px !important;
     }
     @media (max-width: 900px) {
-        [data-testid="stAppViewContainer"] .main .block-container {
-            padding: 0.25rem 1.2rem 2.5rem;
+        [data-testid="stMainBlockContainer"] {
+            padding: 0.35rem 1.2rem 2.5rem !important;
         }
         .st-key-topbar [data-testid="stHorizontalBlock"] {
             flex-wrap: wrap;
@@ -263,6 +267,7 @@ st.markdown(
         }
         .brand-mark { text-align: center; }
         [data-testid="stRadio"] [role="radiogroup"] {
+            flex-wrap: wrap;
             justify-content: flex-start;
             gap: 0.2rem;
         }
@@ -273,8 +278,8 @@ st.markdown(
         }
     }
     @media (max-width: 600px) {
-        [data-testid="stAppViewContainer"] .main .block-container {
-            padding: 1rem 0.85rem 2rem;
+        [data-testid="stMainBlockContainer"] {
+            padding: 0.35rem 0.85rem 2rem !important;
         }
         [data-testid="stMetric"] { padding: 0.85rem; border-radius: 12px; }
         .hero { border-radius: 18px; }

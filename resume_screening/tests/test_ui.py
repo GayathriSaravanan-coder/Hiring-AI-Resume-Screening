@@ -110,6 +110,15 @@ class DashboardUITests(unittest.TestCase):
         self.assertIn("display: none !important", source)
         self.assertIn("max-width: 100%", source)
         self.assertIn("@media (max-width: 600px)", source)
+        self.assertIn('[data-testid="stMainBlockContainer"]', source)
+        self.assertIn("padding: 0.4rem clamp(1rem, 3vw, 3rem) 3rem !important", source)
+        self.assertIn("margin-bottom: -0.5rem", source)
+        self.assertIn("flex-wrap: nowrap", source)
+        self.assertIn(
+            '[data-testid="stRadioOption"] > div > div:first-child', source
+        )
+        self.assertIn('[data-selected="true"]', source)
+        self.assertIn("padding: 0.35rem 0.85rem 2rem !important", source)
 
     def test_filters_comparison_review_status_and_analytics(self):
         self.seed_screening()
