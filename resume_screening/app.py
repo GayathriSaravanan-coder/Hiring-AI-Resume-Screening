@@ -35,7 +35,7 @@ st.set_page_config(
     page_title="Hiring AI | Candidate Screening",
     page_icon="🧭",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="collapsed",
 )
 
 try:
@@ -91,31 +91,58 @@ st.markdown(
     }
     .stApp { background: var(--canvas); }
     [data-testid="stAppViewContainer"] .main .block-container {
-        max-width: 1380px;
-        padding: 1.15rem 2.5rem 3rem;
+        max-width: 100%;
+        padding: 0.35rem clamp(1rem, 3vw, 3rem) 3rem;
     }
-    [data-testid="stSidebar"] {
-        background: #ffffff;
-        border-right: 1px solid var(--border);
+    [data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"] {
+        display: none !important;
     }
-    [data-testid="stSidebar"] > div:first-child { padding-top: 1.4rem; }
-    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p {
-        color: var(--muted);
-        font-size: 0.88rem;
+    .st-key-topbar {
+        padding: 0.55rem 0 0.45rem;
+        margin-bottom: 0.6rem;
+        border-bottom: 1px solid var(--border);
     }
-    [data-testid="stRadio"] label { font-weight: 550; }
-    [data-testid="stSidebar"] [data-testid="stButton"] > button {
-        justify-content: flex-start;
-        min-height: 2.85rem;
-        padding-left: 0.9rem;
-        border-color: transparent;
-        text-align: left;
+    .st-key-topbar [data-testid="stHorizontalBlock"] { align-items: center; gap: 1.1rem; }
+    .brand-mark {
+        color: var(--ink);
+        font-size: 1.18rem;
+        font-weight: 750;
+        letter-spacing: -0.045em;
+        white-space: nowrap;
     }
-    [data-testid="stSidebar"] [data-testid="stBaseButton-primary"] {
-        background: #e7f5f2;
-        color: #116e68;
+    .brand-mark span { color: var(--accent); }
+    [data-testid="stRadio"] > label { display: none; }
+    [data-testid="stRadio"] [role="radiogroup"] {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 0.3rem;
+    }
+    [data-testid="stRadio"] [role="radiogroup"] label {
+        position: relative;
+        min-height: 2.55rem;
+        padding: 0.55rem 0.8rem;
+        border: 1px solid transparent;
+        border-radius: 10px;
+        color: #586d72;
+        font-size: 0.89rem;
+        font-weight: 570;
+        white-space: nowrap;
+        transition: color 120ms ease, background 120ms ease, border-color 120ms ease;
+    }
+    [data-testid="stRadio"] [role="radiogroup"] label:has(input:checked) {
+        background: var(--teal-soft);
         border-color: #cde8e3;
-        box-shadow: none;
+        color: var(--accent-dark);
+        font-weight: 680;
+    }
+    [data-testid="stRadio"] [role="radiogroup"] label:hover {
+        background: #f0f7f6;
+        color: var(--accent-dark);
+    }
+    [data-testid="stRadio"] [role="radiogroup"] label:focus-within {
+        outline: 3px solid #796bc3;
+        outline-offset: 2px;
     }
     [data-testid="stMetric"] {
         background: var(--surface);
@@ -224,7 +251,25 @@ st.markdown(
     }
     @media (max-width: 900px) {
         [data-testid="stAppViewContainer"] .main .block-container {
-            padding: 1rem 1.2rem 2.5rem;
+            padding: 0.25rem 1.2rem 2.5rem;
+        }
+        .st-key-topbar [data-testid="stHorizontalBlock"] {
+            flex-wrap: wrap;
+            gap: 0.35rem;
+        }
+        .st-key-topbar {
+            padding-top: 0.2rem;
+            margin-bottom: 0.35rem;
+        }
+        .brand-mark { text-align: center; }
+        [data-testid="stRadio"] [role="radiogroup"] {
+            justify-content: flex-start;
+            gap: 0.2rem;
+        }
+        [data-testid="stRadio"] [role="radiogroup"] label {
+            min-height: 2.35rem;
+            padding: 0.45rem 0.6rem;
+            font-size: 0.82rem;
         }
     }
     @media (max-width: 600px) {
@@ -305,37 +350,6 @@ def _update_review_status(candidate_id, widget_key):
 
 def navigate(page):
     S.nav = page
-
-
-NAV_ITEMS = (
-    ("Dashboard", ":material/dashboard:", "nav_dashboard"),
-    ("Job Description", ":material/work_outline:", "nav_job_description"),
-    ("Upload Resumes", ":material/drive_folder_upload:", "nav_upload_resumes"),
-    ("Ranked Candidates", ":material/leaderboard:", "nav_ranked_candidates"),
-    ("Analytics", ":material/monitoring:", "nav_analytics"),
-)
-
-
-def render_sidebar_navigation():
-    st.markdown("### Hiring AI")
-    st.caption("Candidate workspace")
-    for label, icon, key in NAV_ITEMS:
-        st.button(
-            label,
-            key=key,
-            icon=icon,
-            type="primary" if S.nav == label else "secondary",
-            width="stretch",
-            on_click=navigate,
-            args=(label,),
-        )
-    st.divider()
-    st.toggle(
-        "Blind screening",
-        key="blind",
-        help="Hide candidate identity in rankings, history, and exports.",
-        on_change=sync,
-    )
 
 
 def run_screening():
@@ -1121,11 +1135,34 @@ def render_analytics_page(candidates, total_count):
     render_analytics(candidates, total_count)
 
 
-with st.sidebar:
-    render_sidebar_navigation()
+with st.container(key="topbar"):
+    brand_col, nav_col, settings_col = st.columns(
+        [1.1, 5.5, 1.35], vertical_alignment="center"
+    )
+    with brand_col:
+        st.markdown(
+            '<div class="brand-mark">Hiring<span>AI</span></div>',
+            unsafe_allow_html=True,
+        )
+    with nav_col:
+        page = st.radio(
+            "Main navigation",
+            PAGES,
+            key="nav",
+            horizontal=True,
+            label_visibility="collapsed",
+        )
+    with settings_col:
+        st.toggle(
+            "Blind screening",
+            key="blind",
+            help="Hide candidate identity in rankings, history, and exports.",
+            on_change=sync,
+        )
+
+with st.container():
     current_results = results()[1] if S.open is not None else pd.DataFrame()
     filtered_results = current_results
-page = S.nav
 
 if page in ("Ranked Candidates", "Analytics") and not current_results.empty:
     filtered_results = render_filters(current_results)

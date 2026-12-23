@@ -50,14 +50,7 @@ class DashboardUITests(unittest.TestCase):
         self.app = AppTest.from_file(str(APP_FILE)).run()
 
     def select_page(self, page):
-        key = {
-            "Dashboard": "nav_dashboard",
-            "Job Description": "nav_job_description",
-            "Upload Resumes": "nav_upload_resumes",
-            "Ranked Candidates": "nav_ranked_candidates",
-            "Analytics": "nav_analytics",
-        }[page]
-        self.app.button(key=key).click().run()
+        self.app.radio(key="nav").set_value(page).run()
 
     def seed_screening(self):
         self.app.session_state["open"] = score_all(JOB_DESCRIPTION, CANDIDATES)
@@ -69,6 +62,15 @@ class DashboardUITests(unittest.TestCase):
 
     def test_dashboard_and_existing_pages_render_without_errors(self):
         self.assertFalse(self.app.exception)
+        navigation = self.app.radio(key="nav")
+        self.assertTrue(navigation.proto.horizontal)
+        self.assertEqual(list(navigation.options), [
+            "Dashboard",
+            "Job Description",
+            "Upload Resumes",
+            "Ranked Candidates",
+            "Analytics",
+        ])
         self.app.button(key="start_job_description").click().run()
         self.assertFalse(self.app.exception)
         self.assertEqual(self.app.session_state["nav"], "Job Description")
@@ -78,6 +80,36 @@ class DashboardUITests(unittest.TestCase):
         self.select_page("Upload Resumes")
         self.assertFalse(self.app.exception)
         self.assertTrue(any("Drop PDF or DOCX resumes here" in item.label for item in self.app.file_uploader))
+
+    def test_sidebar_is_removed_and_main_navigation_is_horizontal(self):
+        source = APP_FILE.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        sidebar_calls = [
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.Attribute)
+            and node.attr == "sidebar"
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "st"
+        ]
+        radio_calls = [
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "st"
+            and node.func.attr == "radio"
+        ]
+
+        self.assertFalse(sidebar_calls)
+        self.assertTrue(any(
+            any(keyword.arg == "horizontal" and keyword.value.value is True
+                for keyword in call.keywords)
+            for call in radio_calls
+        ))
+        self.assertIn('[data-testid="stSidebar"]', source)
+        self.assertIn("display: none !important", source)
+        self.assertIn("max-width: 100%", source)
+        self.assertIn("@media (max-width: 600px)", source)
 
     def test_filters_comparison_review_status_and_analytics(self):
         self.seed_screening()
