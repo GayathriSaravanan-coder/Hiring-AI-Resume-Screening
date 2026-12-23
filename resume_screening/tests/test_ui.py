@@ -59,6 +59,10 @@ class DashboardUITests(unittest.TestCase):
 
     def test_dashboard_and_existing_pages_render_without_errors(self):
         self.assertFalse(self.app.exception)
+        self.app.button[0].click().run()
+        self.assertFalse(self.app.exception)
+        self.assertEqual(self.app.session_state["nav"], "Job Description")
+
         self.app.radio(key="nav").set_value("Job Description").run()
         self.assertFalse(self.app.exception)
         self.assertEqual(len(self.app.text_area), 1)
@@ -134,9 +138,11 @@ class DashboardUITests(unittest.TestCase):
             ):
                 unsafe_calls.append(node)
 
-        self.assertEqual(len(unsafe_calls), 1)
-        self.assertIsInstance(unsafe_calls[0].args[0], ast.Constant)
-        self.assertIn("<style>", unsafe_calls[0].args[0].value)
+        self.assertGreaterEqual(len(unsafe_calls), 2)
+        for call in unsafe_calls:
+            self.assertIsInstance(call.args[0], ast.Constant)
+        self.assertTrue(any("<style>" in call.args[0].value for call in unsafe_calls))
+        self.assertTrue(any('class="hero"' in call.args[0].value for call in unsafe_calls))
 
     def test_upload_to_saved_ranking_workflow_and_blind_persistence(self):
         self.app.session_state["jd"] = JOB_DESCRIPTION

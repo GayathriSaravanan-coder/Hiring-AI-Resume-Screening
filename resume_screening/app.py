@@ -69,57 +69,157 @@ for key, value in DEFAULT_WEIGHTS.items():
     S.setdefault(WEIGHT_KEYS.get(key, f"w_{key}"), value)
 
 
-# Static styles only. All user-provided content is rendered by native Streamlit
-# widgets, never interpolated into this HTML.
+# Static styles and hero markup only. User-controlled values stay in Streamlit
+# widgets and are never interpolated into unsafe HTML.
 st.markdown(
     """
     <style>
     :root {
-        --ink: #172b4d;
-        --muted: #52647a;
+        --ink: #233a45;
+        --muted: #687b83;
         --surface: #ffffff;
-        --canvas: #f4f7fb;
-        --accent: #1769aa;
-        --border: #dce5ef;
+        --canvas: #f7fafa;
+        --accent: #178a82;
+        --accent-dark: #116e68;
+        --teal-soft: #e7f5f2;
+        --lavender-soft: #f0edfb;
+        --border: #e3eceb;
     }
     html, body, [class*="css"] {
-        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
-            "Segoe UI", sans-serif;
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
         color: var(--ink);
     }
     .stApp { background: var(--canvas); }
     [data-testid="stAppViewContainer"] .main .block-container {
-        max-width: 1440px;
-        padding-top: 2rem;
-        padding-bottom: 3rem;
+        max-width: 1380px;
+        padding: 2.2rem 2.5rem 4rem;
     }
     [data-testid="stSidebar"] {
-        background: #edf3fa;
+        background: #ffffff;
         border-right: 1px solid var(--border);
     }
+    [data-testid="stSidebar"] > div:first-child { padding-top: 1.4rem; }
+    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p {
+        color: var(--muted);
+        font-size: 0.88rem;
+    }
+    [data-testid="stRadio"] label { font-weight: 550; }
     [data-testid="stMetric"] {
         background: var(--surface);
         border: 1px solid var(--border);
-        border-radius: 12px;
-        padding: 1rem 1.1rem;
-        box-shadow: 0 2px 8px rgba(23, 43, 77, 0.04);
+        border-radius: 16px;
+        padding: 1.15rem 1.25rem;
+        box-shadow: 0 5px 18px rgba(35, 58, 69, 0.045);
     }
     [data-testid="stMetricLabel"] { color: var(--muted); }
+    [data-testid="stMetricValue"] { color: var(--ink); font-weight: 680; }
     div.stButton > button, div.stDownloadButton > button {
-        border-radius: 8px;
+        border-radius: 10px;
         font-weight: 600;
-        min-height: 2.6rem;
+        min-height: 2.8rem;
+        border-color: #d8e6e4;
+        transition: transform 120ms ease, box-shadow 120ms ease;
+    }
+    div.stButton > button:hover, div.stDownloadButton > button:hover {
+        transform: translateY(-1px);
+        box-shadow: 0 5px 14px rgba(23, 138, 130, 0.12);
+        border-color: #acd5d0;
+    }
+    div.stButton > button[kind="primary"] {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #ffffff;
+    }
+    h1, h2, h3 { letter-spacing: -0.035em; color: var(--ink); }
+    h1 { font-weight: 720; }
+    h2, h3 { font-weight: 650; }
+    [data-testid="stDataFrame"] {
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        overflow: hidden;
+    }
+    [data-testid="stFileUploader"] {
+        background: #ffffff;
+        border: 1px dashed #b9d8d4;
+        border-radius: 14px;
+        padding: 0.4rem;
+    }
+    [data-testid="stExpander"] {
+        background: rgba(255,255,255,0.82);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+    }
+    .hero {
+        position: relative;
+        overflow: hidden;
+        background: linear-gradient(115deg, #e8f6f3 0%, #f1effb 100%);
+        border: 1px solid #e1ecea;
+        border-radius: 24px;
+        padding: clamp(1.7rem, 4vw, 3.2rem);
+        margin: 0.2rem 0 1.6rem;
+    }
+    .hero::after {
+        content: "";
+        position: absolute;
+        width: 240px;
+        height: 240px;
+        right: -80px;
+        top: -110px;
+        border-radius: 50%;
+        background: rgba(255,255,255,0.42);
+    }
+    .hero-eyebrow {
+        display: inline-block;
+        color: #27796f;
+        background: rgba(255,255,255,0.72);
+        border: 1px solid rgba(39,121,111,0.12);
+        border-radius: 999px;
+        padding: 0.35rem 0.7rem;
+        font-size: 0.78rem;
+        font-weight: 650;
+        letter-spacing: 0.02em;
+        margin-bottom: 0.9rem;
+    }
+    .hero-title {
+        max-width: 760px;
+        color: #203b43;
+        font-size: clamp(2.15rem, 5vw, 3.5rem);
+        line-height: 1.08;
+        letter-spacing: -0.055em;
+        font-weight: 740;
+        margin: 0;
+    }
+    .hero-copy {
+        max-width: 610px;
+        color: #526b70;
+        font-size: 1.05rem;
+        line-height: 1.65;
+        margin: 1rem 0 0;
+    }
+    .section-kicker {
+        color: #71858a;
+        font-size: 0.75rem;
+        font-weight: 700;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        margin-bottom: 0.35rem;
     }
     :focus-visible {
-        outline: 3px solid #ffbf47 !important;
+        outline: 3px solid #796bc3 !important;
         outline-offset: 2px !important;
     }
-    [data-testid="stDataFrame"] { border: 1px solid var(--border); border-radius: 8px; }
-    @media (max-width: 700px) {
+    @media (max-width: 900px) {
         [data-testid="stAppViewContainer"] .main .block-container {
-            padding: 1rem 0.8rem 2rem;
+            padding: 1.4rem 1.2rem 2.5rem;
         }
-        [data-testid="stMetric"] { padding: 0.75rem; }
+    }
+    @media (max-width: 600px) {
+        [data-testid="stAppViewContainer"] .main .block-container {
+            padding: 1rem 0.85rem 2rem;
+        }
+        [data-testid="stMetric"] { padding: 0.85rem; border-radius: 12px; }
+        .hero { border-radius: 18px; }
+        .hero-copy { font-size: 0.95rem; }
     }
     @media (prefers-reduced-motion: reduce) {
         *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; }
@@ -187,6 +287,10 @@ def sync():
 
 def _update_review_status(candidate_id, widget_key):
     S.review_statuses[str(candidate_id)] = S[widget_key]
+
+
+def navigate(page):
+    S.nav = page
 
 
 def run_screening():
@@ -327,37 +431,36 @@ def skill_coverage_data(candidates):
 
 
 def render_filters(candidates):
-    with st.sidebar:
-        st.divider()
-        st.subheader("Candidate filters")
+    with st.expander("⌕  Refine candidate list", expanded=False):
         score_range = st.slider(
             "Score range",
             min_value=0,
             max_value=100,
             key="filter_score",
-            help="Scores are decision-support signals, not hiring decisions.",
         )
         skills = st.multiselect(
-            "Skills matched (all selected)",
+            "Matched skills · all selected",
             options=skill_filter_options(candidates),
             key="filter_skills",
-            help="Keep candidates whose matched required or preferred skills include every selection.",
         )
-        min_experience = st.slider(
-            "Minimum stated experience (years)",
-            min_value=0,
-            max_value=40,
-            key="filter_min_exp",
-        )
-        include_unknown = st.checkbox(
-            "Include resumes without stated experience",
-            key="filter_unknown_exp",
-        )
-        review_statuses = st.multiselect(
-            "Review status",
-            options=list(REVIEW_STATUSES),
-            key="filter_review_status",
-        )
+        experience_col, status_col = st.columns(2)
+        with experience_col:
+            min_experience = st.slider(
+                "Minimum stated experience (years)",
+                min_value=0,
+                max_value=40,
+                key="filter_min_exp",
+            )
+            include_unknown = st.checkbox(
+                "Include not stated",
+                key="filter_unknown_exp",
+            )
+        with status_col:
+            review_statuses = st.multiselect(
+                "Review status",
+                options=list(REVIEW_STATUSES),
+                key="filter_review_status",
+            )
     return filter_candidates(
         candidates,
         score_range=score_range,
@@ -519,11 +622,11 @@ def render_candidate_detail(candidates):
 
 
 def render_ranked_candidates(candidates, total_count):
+    st.markdown('<div class="section-kicker">Step 3 · Review the evidence</div>', unsafe_allow_html=True)
     st.title("Ranked candidates")
-    st.caption(
-        "Transparent decision-support scores. Review the evidence and source resumes; "
-        "the ranking is not a hiring decision."
-    )
+    st.caption("Compare transparent match signals. Scores support review; they do not make hiring decisions.")
+    with st.expander("Adjust scoring weights", expanded=False):
+        render_scoring_controls()
     if candidates.empty:
         st.warning("No candidates match the current filters.")
         st.button("Reset candidate filters", on_click=reset_filters)
@@ -557,11 +660,11 @@ def render_ranked_candidates(candidates, total_count):
 
 
 def render_analytics(candidates, total_count):
+    st.markdown('<div class="section-kicker">Explore the screening</div>', unsafe_allow_html=True)
     st.title("Candidate analytics")
-    st.caption(
-        "Charts summarize the currently filtered candidate pool. They are descriptive "
-        "and do not establish predictive validity, fairness, or job performance."
-    )
+    st.caption("Explore the filtered candidate pool and the score components behind the ranking.")
+    with st.expander("Adjust scoring weights", expanded=False):
+        render_scoring_controls()
     if candidates.empty:
         st.info("No candidates match the current filters, so there is nothing to visualize.")
         return
@@ -574,9 +677,15 @@ def render_analytics(candidates, total_count):
             nbins=10,
             title="Score distribution",
             labels={"Score": "Decision-support score"},
-            color_discrete_sequence=["#1769aa"],
+            color_discrete_sequence=["#178a82"],
         )
-        histogram.update_layout(yaxis_title="Number of candidates")
+        histogram.update_layout(
+            yaxis_title="Candidates",
+            plot_bgcolor="rgba(255,255,255,0)",
+            paper_bgcolor="rgba(255,255,255,0)",
+            font_color="#52666c",
+            margin=dict(l=12, r=12, t=55, b=12),
+        )
         st.plotly_chart(histogram, width="stretch")
     with review_chart:
         review_counts = (
@@ -591,7 +700,13 @@ def render_analytics(candidates, total_count):
             y="Candidates",
             title="Manual review status",
             color="Review status",
-            color_discrete_sequence=["#1769aa", "#3b8c76", "#e29c38"],
+            color_discrete_sequence=["#178a82", "#8175c5", "#d9a64a"],
+        )
+        review_chart_fig.update_layout(
+            plot_bgcolor="rgba(255,255,255,0)",
+            paper_bgcolor="rgba(255,255,255,0)",
+            font_color="#52666c",
+            margin=dict(l=12, r=12, t=55, b=12),
         )
         st.plotly_chart(review_chart_fig, width="stretch")
 
@@ -606,9 +721,15 @@ def render_analytics(candidates, total_count):
             barmode="group",
             title="Share of filtered candidates matching each job skill",
             labels={"Coverage": "Candidates matched (%)"},
-            color_discrete_sequence=["#1769aa", "#3b8c76"],
+            color_discrete_sequence=["#178a82", "#9388ce"],
         )
         skill_chart.update_yaxes(range=[0, 100], ticksuffix="%")
+        skill_chart.update_layout(
+            plot_bgcolor="rgba(255,255,255,0)",
+            paper_bgcolor="rgba(255,255,255,0)",
+            font_color="#52666c",
+            margin=dict(l=12, r=12, t=55, b=12),
+        )
         st.plotly_chart(skill_chart, width="stretch")
         with st.expander("View skill coverage data"):
             st.dataframe(skill_data, hide_index=True, width="stretch")
@@ -638,7 +759,13 @@ def render_analytics(candidates, total_count):
             title="Mean contribution by scoring component",
             labels={"Mean contribution (points)": "Points"},
             color="Component",
-            color_discrete_sequence=px.colors.qualitative.Safe,
+            color_discrete_sequence=["#178a82", "#8175c5", "#67b4a9", "#b2a7e4", "#d9a64a"],
+        )
+        component_chart.update_layout(
+            plot_bgcolor="rgba(255,255,255,0)",
+            paper_bgcolor="rgba(255,255,255,0)",
+            font_color="#52666c",
+            margin=dict(l=12, r=12, t=55, b=12),
         )
         st.plotly_chart(component_chart, width="stretch")
         with st.expander("View component averages"):
@@ -652,11 +779,15 @@ def render_analytics(candidates, total_count):
 
 
 def render_dashboard():
-    st.title("Hiring AI")
-    st.subheader("Resume screening workspace")
-    st.write(
-        "Compare resumes against a job description with transparent text-matching "
-        "signals and recruiter-controlled review notes."
+    st.markdown(
+        """
+        <section class="hero" aria-label="Hiring AI introduction">
+          <div class="hero-eyebrow">CANDIDATE INTELLIGENCE · HUMAN-LED</div>
+          <h1 class="hero-title">A clearer way to find the right fit.</h1>
+          <p class="hero-copy">Bring job requirements and resumes together. Explore transparent matching signals, compare candidates, and keep every decision in human hands.</p>
+        </section>
+        """,
+        unsafe_allow_html=True,
     )
 
     current_count = len(S.open) if S.open is not None else 0
@@ -676,17 +807,37 @@ def render_dashboard():
     second.metric("Saved candidate records", len(history_rows))
     third.metric("Blind screening", "On" if S.blind else "Off")
 
-    st.subheader("Get started")
-    st.write(
-        "1. Add the role requirements.  2. Upload readable PDF or DOCX resumes.  "
-        "3. Review the ranking and compare evidence."
-    )
-    st.info(
-        "Privacy: screening history is stored in the local SQLite database and may "
-        "contain candidate names, contact details, and job descriptions. Enable blind screening before "
-        "processing to pseudonymize saved candidate records and exports. The app does "
-        "not upload resumes to an external AI service."
-    )
+    st.markdown('<div class="section-kicker">Your workspace</div>', unsafe_allow_html=True)
+    st.subheader("Start with a role")
+    st.write("Add the role, bring in resumes, and review the evidence.")
+    start_col, upload_col, explore_col = st.columns(3)
+    with start_col:
+        st.button(
+            "✦  Create job description",
+            width="stretch",
+            on_click=navigate,
+            args=("Job Description",),
+        )
+    with upload_col:
+        st.button(
+            "↑  Upload resumes",
+            width="stretch",
+            on_click=navigate,
+            args=("Upload Resumes",),
+        )
+    with explore_col:
+        st.button(
+            "◎  View candidate rankings",
+            width="stretch",
+            on_click=navigate,
+            args=("Ranked Candidates",),
+        )
+    with st.expander("Privacy and data handling", expanded=False):
+        st.caption(
+            "Resume files are processed locally. Screening history may contain "
+            "candidate details and job descriptions. Blind mode reduces direct "
+            "identifiers but does not guarantee anonymization."
+        )
     if not persistence_enabled():
         st.success(
             "Local persistence is disabled for this deployment. Candidate data and "
@@ -698,11 +849,6 @@ def render_dashboard():
         elif history_rows.empty:
             st.info("No saved screening history is available.")
         else:
-            if not S.blind:
-                st.warning(
-                    "This local history can contain candidate-identifying information. "
-                    "Use blind screening for future runs when appropriate."
-                )
             visible_columns = [
                 column
                 for column in ("job", "screened_on", "candidate", "score", "status")
@@ -716,8 +862,9 @@ def render_dashboard():
 
 
 def render_job_description():
+    st.markdown('<div class="section-kicker">Step 1 · Define the role</div>', unsafe_allow_html=True)
     st.title("Job description")
-    st.caption("Describe the role and requirements used to compare uploaded resumes.")
+    st.caption("Add the role requirements used to compare resumes.")
     S.job_title = st.text_input("Job title", value=S.job_title, max_chars=160)
     uploaded_job = st.file_uploader(
         "Optional job description file",
@@ -755,15 +902,10 @@ def render_job_description():
 
 
 def render_upload_resumes():
+    st.markdown('<div class="section-kicker">Step 2 · Add candidates</div>', unsafe_allow_html=True)
     st.title("Upload resumes")
-    st.caption(
-        "Upload PDF or DOCX resumes individually, or provide a ZIP archive. "
-        "Files are processed locally for this screening."
-    )
-    st.warning(
-        "Only upload resumes you are authorized to process. Do not upload sensitive "
-        "candidate files to a shared or public machine."
-    )
+    st.caption("Choose PDF or DOCX files, or a ZIP archive. Files are processed locally.")
+    st.caption("Only upload resumes you’re authorized to process.")
     files = st.file_uploader(
         "Choose resume files",
         type=["pdf", "docx", "zip"],
@@ -836,14 +978,12 @@ def render_scoring_controls():
 
 
 def render_rankings_page(candidates, total_count):
-    render_scoring_controls()
     if S.persistence_error:
         st.error(f"Could not update saved screening history: {S.persistence_error}")
     render_ranked_candidates(candidates, total_count)
 
 
 def render_analytics_page(candidates, total_count):
-    render_scoring_controls()
     if S.persistence_error:
         st.error(f"Could not update saved screening history: {S.persistence_error}")
     render_analytics(candidates, total_count)
@@ -851,17 +991,13 @@ def render_analytics_page(candidates, total_count):
 
 with st.sidebar:
     st.title("Hiring AI")
-    st.caption("Resume screening · decision support")
-    page = st.radio("Navigate", PAGES, key="nav", label_visibility="visible")
+    page = st.radio("Workspace", PAGES, key="nav", label_visibility="visible")
     st.divider()
     st.toggle(
         "Blind screening",
         key="blind",
-        help="Hide candidate identity in rankings, analytics, history, and exports.",
+        help="Hide candidate identity in rankings, history, and exports.",
         on_change=sync,
-    )
-    st.caption(
-        "Blind mode reduces direct identifiers; it does not guarantee anonymization."
     )
     current_results = results()[1] if S.open is not None else pd.DataFrame()
     filtered_results = current_results
