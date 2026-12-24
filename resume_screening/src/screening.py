@@ -7,6 +7,8 @@ import joblib
 import pandas as pd
 from sklearn.metrics.pairwise import cosine_similarity
 
+from src.extract import extract_experience_years
+
 ROOT = Path(__file__).resolve().parent.parent
 tfidf = joblib.load(ROOT / "models" / "tfidf.pkl")
 LEVELS = ["Not found", "Diploma", "Bachelor's", "Master's", "PhD"]
@@ -48,6 +50,20 @@ REQUIRED_CUES = re.compile(
 )
 EXCLUDED_CUES = re.compile(
     r"\b(?:not required|not necessary|not a requirement)\b", re.IGNORECASE
+)
+_NEGATED_SKILL_PREFIX = re.compile(
+    r"(?:\bno\b|\bnever\b|\bwithout\b|\black(?:s|ing)?\b|"
+    r"\bnot\s+(?!only\b)(?:familiar|proficient|skilled|experienced|"
+    r"knowledgeable|comfortable)\b|\b(?:unfamiliar|inexperienced)\b|"
+    r"\b(?:do not|don't|does not|doesn't|cannot|can't)\b)"
+    r"(?:[\w\s]{0,36})$",
+    re.IGNORECASE,
+)
+_NEGATED_SKILL_SUFFIX = re.compile(
+    r"^\s+(?:is|am|are|was|were)?\s*(?:not|never)\s+(?:a\s+)?"
+    r"(?:skill|strength|proficient|skilled|experienced|familiar|"
+    r"knowledgeable|comfortable|able)\b",
+    re.IGNORECASE,
 )
 EXPERIENCE_PATTERNS = (
     re.compile(
@@ -195,14 +211,35 @@ def jd_skills(job):
     return requirements["required_skills"] + requirements["preferred_skills"]
 
 
+def _candidate_skills(text):
+    found = set()
+    clauses = re.split(
+        r"[\n\r.!?;]+|\b(?:but|however|although|yet)\b",
+        str(text),
+        flags=re.IGNORECASE,
+    )
+    for clause in clauses:
+        normalized = _normalize_phrase(clause)
+        for skill in SKILLS:
+            for pattern in _SKILL_PATTERNS[skill]:
+                for match in pattern.finditer(normalized):
+                    prefix = normalized[max(0, match.start() - 48):match.start()]
+                    suffix = normalized[match.end():match.end() + 42]
+                    if (
+                        _NEGATED_SKILL_PREFIX.search(prefix)
+                        or _NEGATED_SKILL_SUFFIX.search(suffix)
+                    ):
+                        break
+                    found.add(skill)
+                    break
+                else:
+                    continue
+                break
+    return found
+
+
 def years_of(text):
-    years = [
-        int(value)
-        for value in re.findall(
-            r"(\d{1,2})\+?\s*(?:years|yrs|year)\b", str(text).lower()
-        )
-    ]
-    return max(years) if years else 0
+    return extract_experience_years(text)
 
 
 def experience_requirement(job):
@@ -304,7 +341,7 @@ def score_all(job, items, blind=False):
     for index, (item, scoring_text, cleaned_resume, similarity) in enumerate(
         zip(items, scoring_texts, cleaned_resumes, similarities)
     ):
-        found = set(skills_in(cleaned_resume))
+        found = _candidate_skills(scoring_text)
         matched_required = [skill for skill in required if skill in found]
         missing_required = [skill for skill in required if skill not in found]
         matched_preferred = [skill for skill in preferred if skill in found]

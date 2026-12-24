@@ -125,6 +125,43 @@ class ScreeningTests(unittest.TestCase):
         self.assertEqual(experience_requirement("At least 4 years in the role"), 4)
         self.assertEqual(experience_requirement("Experience is preferred"), 0)
 
+    def test_age_and_course_duration_do_not_inflate_candidate_experience_score(self):
+        row = score_all(
+            "Python with at least 4 years of experience",
+            [self.candidate(
+                "Age: 25 years old. Course duration: 2 years. "
+                "Completed a 1 year course. "
+                "Worked for 3 years in data science."
+            )],
+        ).iloc[0]
+
+        self.assertEqual(row["years"], 3)
+        self.assertEqual(row["Experience"], 75.0)
+
+    def test_age_and_course_duration_alone_do_not_count_as_experience(self):
+        row = score_all(
+            "Python with at least 4 years of experience",
+            [self.candidate(
+                "Age: 25 years old. Course duration: 2 years. "
+                "Completed a 1 year course."
+            )],
+        ).iloc[0]
+
+        self.assertEqual(row["years"], 0)
+        self.assertEqual(row["Experience"], 0.0)
+
+    def test_negated_resume_skill_is_not_matched_but_positive_clause_is(self):
+        row = score_all(
+            "Required: Python. Preferred: SQL.",
+            [self.candidate(
+                "No experience with Python, but proficient in SQL."
+            )],
+        ).iloc[0]
+
+        self.assertEqual(row["matched_skills"], "")
+        self.assertEqual(row["missing_skills"], "python")
+        self.assertEqual(row["matched_preferred_skills"], "sql")
+
     def test_education_only_scored_when_explicitly_requested(self):
         not_requested = score_all(
             "Python developer",

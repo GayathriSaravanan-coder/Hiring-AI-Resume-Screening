@@ -6,7 +6,13 @@ from unittest.mock import patch
 from docx import Document
 
 from src import extract
-from src.extract import load_many, process_uploads, read_resume
+from src.extract import (
+    extract_experience_years,
+    extract_info,
+    load_many,
+    process_uploads,
+    read_resume,
+)
 
 
 RESUME_TEXT = (
@@ -76,6 +82,25 @@ def make_zip(entries):
 
 
 class ResumeExtractionTests(unittest.TestCase):
+    def test_age_and_course_duration_are_not_extracted_as_work_experience(self):
+        text = (
+            "Age: 25 years old. Course duration: 2 years. "
+            "Completed a 1 year course. "
+            "Worked for 3 years in data science."
+        )
+
+        self.assertEqual(extract_experience_years(text), 3)
+        self.assertEqual(extract_info(text)["Experience"], "3 years")
+
+    def test_age_and_course_duration_alone_are_not_experience(self):
+        text = (
+            "Age 25 years old. Course duration: 2 years. "
+            "Completed a 1 year course."
+        )
+
+        self.assertEqual(extract_experience_years(text), 0)
+        self.assertEqual(extract_info(text)["Experience"], "Not stated")
+
     def test_reads_text_from_pdf(self):
         uploaded = UploadedFile("candidate.pdf", make_pdf(RESUME_TEXT))
 

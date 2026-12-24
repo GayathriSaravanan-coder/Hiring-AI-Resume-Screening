@@ -25,6 +25,20 @@ MAX_ZIP_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
 MAX_ZIP_COMPRESSION_RATIO = 200
 MAX_RESUMES_PER_SCREENING = 200
 MIN_RESUME_TEXT_CHARS = 50
+_YEAR_COUNT = re.compile(r"(?P<years>\d{1,2})\+?\s*(?:years?|yrs?)\b", re.I)
+_AGE_BEFORE_YEAR = re.compile(r"\b(?:age|aged)\s*(?:is\s*)?[:\-]?\s*$", re.I)
+_AGE_AFTER_YEAR = re.compile(r"^\s*(?:old|of\s+age)\b", re.I)
+_COURSE_BEFORE_YEAR = re.compile(
+    r"\b(?:course|program|programme|degree|diploma|training|study)"
+    r"(?:\s+\w+){0,3}\s+(?:lasted|takes|took|duration(?:\s+of)?|"
+    r"length|is|was|for)[:\-]?\s*$",
+    re.I,
+)
+_COURSE_AFTER_YEAR = re.compile(
+    r"^\s+(?:of\s+)?(?:a\s+)?(?:(?:\w+)\s+){0,2}"
+    r"(?:course|program|programme|degree|diploma|training|study)\b",
+    re.I,
+)
 
 SUPPORTED_EXTENSIONS = {".pdf", ".docx"}
 NESTED_ARCHIVE_EXTENSIONS = {
@@ -357,18 +371,45 @@ def load_many(files):
     return items
 
 
+def extract_experience_years(text):
+    """Extract year counts while excluding age and course-duration mentions."""
+    value = str(text)
+    years = []
+    for match in _YEAR_COUNT.finditer(value):
+        clause_start = max(
+            (value.rfind(separator, 0, match.start()) + 1
+             for separator in ".!?,;\n\r"),
+            default=0,
+        )
+        clause_end_candidates = [
+            value.find(separator, match.end()) for separator in ".!?,;\n\r"
+        ]
+        clause_end = min(
+            (position for position in clause_end_candidates if position >= 0),
+            default=len(value),
+        )
+        before = value[max(clause_start, match.start() - 48):match.start()]
+        after = value[match.end():min(clause_end, match.end() + 48)]
+        if _AGE_BEFORE_YEAR.search(before) or _AGE_AFTER_YEAR.search(after):
+            continue
+        if _COURSE_BEFORE_YEAR.search(before) or _COURSE_AFTER_YEAR.search(after):
+            continue
+        years.append(int(match.group("years")))
+    return max(years, default=0)
+
+
 def extract_info(text):
     low = text.lower()
     email = re.search(r"[\w.+-]+@[\w-]+\.[\w.]+", text)
     phone = re.search(r"(\+?\d[\d\s\-]{8,}\d)", text)
-    years = [int(y) for y in re.findall(r"(\d{1,2})\+?\s*(?:years|yrs)", low)]
+    years = extract_experience_years(low)
     edu = next((label for key, label in EDUCATION
                 if re.search(r"\b" + re.escape(key) + r"\b", low)), "Not found")
     cert = "Yes" if re.search(r"certif", low) else "No"
     return {
         "Email": email.group(0) if email else "Not found",
         "Phone": phone.group(1).strip() if phone else "Not found",
-        "Experience": f"{max(years)} years" if years else "Not stated",
+        "Experience": f"{years} years" if years else "Not stated",
         "Education": edu,
         "Certifications": cert,
     }
